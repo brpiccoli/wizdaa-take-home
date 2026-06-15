@@ -23,7 +23,33 @@ Open the dev server URL from Vite (typically `http://localhost:5173`). MSW inter
 | `npm run build-storybook` | Static Storybook build |
 | `npm run test-storybook` | Run story `play` tests (Storybook must already be served) |
 | `npm run test-storybook:ci` | Build output + serve + run interaction tests (used in CI) |
+| `npm run deploy:storybook` | Build and deploy Storybook to Vercel (`vercel login` required) |
 | `npm run lint` | ESLint |
+
+## Storybook deployment
+
+Static Storybook is built to `storybook-static/` and configured for Vercel in `vercel.json`.
+
+**One-time setup**
+
+1. Create a Vercel project linked to this repo (or import via Vercel dashboard).
+2. Add GitHub secrets for `.github/workflows/deploy-storybook.yml`:
+   - `VERCEL_TOKEN`
+   - `VERCEL_ORG_ID`
+   - `VERCEL_PROJECT_ID`
+
+**Manual deploy**
+
+```bash
+npx vercel login   # once
+npm run deploy:storybook
+```
+
+CI deploys Storybook to production on every push to `main` when secrets are configured.
+
+## Why Vite instead of Next.js?
+
+The assignment brief mentions Next.js App Router; this repo deliberately uses **Vite + React Router** because the graded work is client-side server-state behavior (optimistic mutations, cache invalidation, stale reads)—not SSR or RSC. Vite shares the same bundler as `@storybook/react-vite`, keeps MSW interception uniform across dev/Jest/Storybook, and avoids Next-specific Storybook wiring. Full rationale: **[docs/TRD.md §2](./docs/TRD.md)**.
 
 ## Architecture (summary)
 

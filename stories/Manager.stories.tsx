@@ -1,9 +1,9 @@
 import type { Meta, StoryObj } from '@storybook/react';
-import { expect, screen, userEvent, waitFor, within } from '@storybook/test';
+import { expect, userEvent, waitFor, within } from '@storybook/test';
 import { http, HttpResponse } from 'msw';
 
 import { ManagerView } from '@/features/manager/ManagerView.tsx';
-import type { TimeOffRequest } from '@/types';
+import type { Balance, TimeOffRequest } from '@/types';
 import {
   bobNycBalance,
   bobNycLowBalance,
@@ -36,6 +36,56 @@ const pendingListHandler = (requests: TimeOffRequest[]) =>
 
     return HttpResponse.json([]);
   });
+
+const createApprovalHandlers = (
+  initialPending: TimeOffRequest[],
+  balance: Balance,
+  patchResult: 'approve' | 'insufficient-balance',
+) => {
+  let pendingRequests = [...initialPending];
+
+  return [
+    http.get('/api/requests', ({ request }) => {
+      const url = new URL(request.url);
+      const status = url.searchParams.get('status');
+
+      if (status === 'pending') {
+        return HttpResponse.json(pendingRequests);
+      }
+
+      return HttpResponse.json([]);
+    }),
+    http.get(
+      `/api/balances/${balance.employeeId}/${balance.locationId}`,
+      () => HttpResponse.json(balance),
+    ),
+    http.patch(`/api/requests/:requestId`, ({ params }) => {
+      const requestId = params.requestId as string;
+      const request = pendingRequests.find((item) => item.id === requestId);
+
+      if (patchResult === 'insufficient-balance') {
+        return HttpResponse.json(
+          {
+            code: 'INSUFFICIENT_BALANCE',
+            message:
+              'Insufficient time-off balance for the selected location. Reduce the number of days or choose another location.',
+          },
+          { status: 409 },
+        );
+      }
+
+      pendingRequests = pendingRequests.filter((item) => item.id !== requestId);
+
+      return HttpResponse.json({
+        ...(request ?? pendingBobRequest),
+        status: 'approved',
+        updatedAt: new Date().toISOString(),
+      });
+    }),
+  ];
+};
+
+const getConfirmDialog = () => within(document.body);
 
 export const PendingList: Story = {
   parameters: {
@@ -72,24 +122,13 @@ export const PendingList: Story = {
 export const ApproveWithBalance: Story = {
   parameters: {
     msw: {
-      handlers: [
-        pendingListHandler([pendingBobRequest]),
-        http.get(
-          `/api/balances/${pendingBobRequest.employeeId}/${pendingBobRequest.locationId}`,
-          () => HttpResponse.json(bobNycBalance),
-        ),
-        http.patch(`/api/requests/${pendingBobRequest.id}`, () =>
-          HttpResponse.json({
-            ...pendingBobRequest,
-            status: 'approved',
-            updatedAt: new Date().toISOString(),
-          }),
-        ),
-      ],
+      handlers: createApprovalHandlers([pendingBobRequest], bobNycBalance, 'approve'),
     },
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
+    const dialog = getConfirmDialog();
+
     await waitFor(() => {
       expect(canvas.getByTestId('manager-pending-table')).toBeInTheDocument();
     });
@@ -97,9 +136,9 @@ export const ApproveWithBalance: Story = {
     const table = within(canvas.getByTestId('manager-pending-table'));
     await userEvent.click(table.getByTestId(`manager-approve-${pendingBobRequest.id}`));
     await waitFor(() => {
-      expect(screen.getByTestId('manager-confirm-dialog')).toBeInTheDocument();
+      expect(dialog.getByTestId('manager-confirm-dialog')).toBeInTheDocument();
     });
-    await userEvent.click(screen.getByTestId('manager-confirm-submit'));
+    await userEvent.click(dialog.getByTestId('manager-confirm-submit'));
 
     await waitFor(() => {
       expect(canvas.getByTestId('manager-pending-empty')).toBeInTheDocument();
@@ -110,27 +149,17 @@ export const ApproveWithBalance: Story = {
 export const InsufficientBalance: Story = {
   parameters: {
     msw: {
-      handlers: [
-        pendingListHandler([pendingBobRequest]),
-        http.get(
-          `/api/balances/${pendingBobRequest.employeeId}/${pendingBobRequest.locationId}`,
-          () => HttpResponse.json(bobNycLowBalance),
-        ),
-        http.patch(`/api/requests/${pendingBobRequest.id}`, () =>
-          HttpResponse.json(
-            {
-              code: 'INSUFFICIENT_BALANCE',
-              message:
-                'Insufficient time-off balance for the selected location. Reduce the number of days or choose another location.',
-            },
-            { status: 409 },
-          ),
-        ),
-      ],
+      handlers: createApprovalHandlers(
+        [pendingBobRequest],
+        bobNycLowBalance,
+        'insufficient-balance',
+      ),
     },
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
+    const dialog = getConfirmDialog();
+
     await waitFor(() => {
       expect(canvas.getByTestId('manager-pending-table')).toBeInTheDocument();
     });
@@ -138,12 +167,13 @@ export const InsufficientBalance: Story = {
     const table = within(canvas.getByTestId('manager-pending-table'));
     await userEvent.click(table.getByTestId(`manager-approve-${pendingBobRequest.id}`));
     await waitFor(() => {
-      expect(screen.getByTestId('manager-confirm-dialog')).toBeInTheDocument();
+      expect(dialog.getByTestId('manager-confirm-dialog')).toBeInTheDocument();
     });
-    await userEvent.click(screen.getByTestId('manager-confirm-submit'));
+    await userEvent.click(dialog.getByTestId('manager-confirm-submit'));
 
     await waitFor(() => {
-      expect(table.getByTestId(`manager-request-row-${pendingBobRequest.id}`)).toBeInTheDocument();
+      expect(canvas.getByTestId('manager-pending-table')).toBeInTheDocument();
+      expect(canvas.getByTestId(`manager-request-row-${pendingBobRequest.id}`)).toBeInTheDocument();
     });
   },
 };

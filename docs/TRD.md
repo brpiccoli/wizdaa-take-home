@@ -2,9 +2,10 @@
 
 ## ExampleHR Time Off — Frontend Prototype
 
-**Version:** 1.0  
+**Version:** 1.1  
 **Status:** Implementation complete (take-home assignment)  
-**Stack:** React 19, TypeScript, Vite, TanStack Query v5, MSW, Tailwind CSS, React Router
+**Stack:** React 19, TypeScript, Vite, TanStack Query v5, MSW, Tailwind CSS, React Router  
+**Storybook:** Deployed via Vercel (`vercel.json`); see README for setup
 
 ---
 
@@ -22,11 +23,32 @@ This document describes the technical design for a multi-location time-off exper
 **Out of scope**
 
 - Authentication, authorization, and multi-tenant isolation
-- Production deployment, observability, and real HCM integration contracts
+- Production app hosting, observability, and real HCM integration contracts
 
 ---
 
-## 2. Problem statement and challenges
+## 2. Framework choice: Vite instead of Next.js App Router
+
+The assignment brief suggests Next.js (App Router) and Storybook. This prototype uses **Vite + React Router** instead. That is an intentional deviation, justified below.
+
+| Factor | Next.js App Router | Vite + React Router (chosen) |
+|--------|-------------------|------------------------------|
+| **Assignment focus** | Full-stack routing, RSC, SSR | Client-side server-state UX (stale reads, optimistic mutations, cache races) |
+| **Storybook alignment** | Requires extra wiring (`nextjs` framework preset, mock router) | First-class `@storybook/react-vite` — same bundler as the app |
+| **MSW in dev/tests** | Works, but App Router server components blur the client/server boundary for a UI-only mock | Single client bundle; MSW worker intercepts `fetch` uniformly in dev, Jest, and Storybook |
+| **TanStack Query** | Typically mounted in a client layout; queries still client-only | Identical pattern without RSC split |
+| **CI speed** | Heavier cold start (Next build + Storybook) | `vite build` + `storybook build` are fast; interaction tests run against static output |
+| **Scope** | SSR/ISR/RSC add surface area unrelated to HCM cache semantics | Smaller tree; features map 1:1 to assignment screens |
+
+**What we give up:** file-based routing conventions, SSR, and production Next deployment patterns. None of those are required to demonstrate optimistic updates, cache invalidation, or background-refetch reconciliation.
+
+**What we keep:** React 19, TypeScript, Storybook 8 with `play` functions and test-runner, and the same component/hook architecture we would use inside a Next.js `"use client"` tree. A later migration would move `src/features/*` into `app/(employee)/employee/[id]/page.tsx` and `app/manager/page.tsx` with minimal hook changes.
+
+**Storybook deployment:** static build output (`storybook-static/`) is deployed to Vercel via `vercel.json` and `.github/workflows/deploy-storybook.yml` (see README).
+
+---
+
+## 3. Problem statement and challenges
 
 | Challenge | Description | Design response |
 |-----------|-------------|-----------------|
@@ -39,7 +61,7 @@ This document describes the technical design for a multi-location time-off exper
 
 ---
 
-## 3. Architecture overview
+## 4. Architecture overview
 
 ```mermaid
 flowchart TB
@@ -80,7 +102,7 @@ flowchart TB
 
 ---
 
-## 4. TanStack Query rationale
+## 5. TanStack Query rationale
 
 TanStack Query was chosen because this application is **server-state heavy**: balances and requests are remote, shared, and subject to refetch and mutation lifecycle.
 
@@ -102,7 +124,7 @@ TanStack Query was chosen because this application is **server-state heavy**: ba
 
 ---
 
-## 5. Optimistic vs pessimistic updates
+## 6. Optimistic vs pessimistic updates
 
 | Operation | Strategy | Rollback trigger |
 |-----------|----------|------------------|
@@ -115,7 +137,7 @@ Submit and deny are fully optimistic on the client because the user action is un
 
 ---
 
-## 6. Cache invalidation strategy
+## 7. Cache invalidation strategy
 
 After every mutation `onSettled`:
 
@@ -126,7 +148,7 @@ Invalidation reconciles optimistic state with the simulator after success, silen
 
 ---
 
-## 7. Background refetch vs in-flight mutations
+## 8. Background refetch vs in-flight mutations
 
 Batch balances refetch automatically every 60 seconds (`useBalancesBatch`) and on window focus. A user can submit or approve a request while one of those refetches is already in flight, or while a prior mutation is still settling. Without a explicit policy, stale server data can overwrite optimistic cache writes and the UI will briefly (or permanently) lie.
 
@@ -179,7 +201,7 @@ A refetch **started after** `onMutate` completes but **before** `onSettled` inva
 
 ---
 
-## 8. Reconciliation
+## 9. Reconciliation
 
 **Batch vs cell (staleness UI)**
 
@@ -194,7 +216,7 @@ A refetch **started after** `onMutate` completes but **before** `onSettled` inva
 
 ---
 
-## 9. Mock HCM simulator
+## 10. Mock HCM simulator
 
 **Seed data:** three employees, four locations, nine balance cells, four requests (three pending).
 
@@ -211,7 +233,7 @@ A refetch **started after** `onMutate` completes but **before** `onSettled` inva
 
 ---
 
-## 10. API surface (mock)
+## 11. API surface (mock)
 
 | Method | Path | Purpose |
 |--------|------|---------|
@@ -226,10 +248,11 @@ Errors return JSON `{ code, message }` with appropriate HTTP status.
 
 ---
 
-## 11. Alternatives considered
+## 12. Alternatives considered
 
 | Alternative | Pros | Cons | Decision |
 |-------------|------|------|----------|
+| **Next.js App Router** | Brief default; SSR/RSC | Extra complexity for a client-state take-home; Storybook needs Next adapter | Rejected; see §2 |
 | **Redux Toolkit + RTK Query** | Single store, familiar patterns | More boilerplate for a small app | Rejected; TanStack Query sufficient |
 | **Pessimistic-only mutations** | Simpler mental model | Poor perceived performance on slow HCM | Rejected for submit/approve lists |
 | **WebSockets for balances** | Real-time | Overkill for assignment; simulator is HTTP | Deferred |
@@ -238,7 +261,7 @@ Errors return JSON `{ code, message }` with appropriate HTTP status.
 
 ---
 
-## 12. Test strategy
+## 13. Test strategy
 
 | Layer | Location | Tools | Guards against |
 |-------|----------|-------|----------------|
@@ -259,6 +282,10 @@ Errors return JSON `{ code, message }` with appropriate HTTP status.
 - Serve on port 6006 and run `npm run test-storybook` (executes every story `play` function in headless Chromium)
 - Catches UI regressions that Jest hook tests cannot see (overlays, banners, dialog flows)
 
+**Story MSW statefulness**
+
+Manager approval stories use mutable in-memory pending lists so `PATCH` approve removes a request before `onSettled` invalidation refetches—mirroring real HCM behavior. Static handlers that always return the same pending row would cause post-settle refetch to resurrect approved requests and fail interaction tests.
+
 **Coverage goals**
 
 - Simulator: reset, anniversary conflict, insufficient balance, silent failure
@@ -269,7 +296,7 @@ Errors return JSON `{ code, message }` with appropriate HTTP status.
 
 ---
 
-## 13. Trade-offs and known limitations
+## 14. Trade-offs and known limitations
 
 1. **Silent HCM failures** — UI may briefly show success; invalidation usually heals state but not guaranteed under extreme timing.
 2. **Optimistic IDs** — Submit uses temporary `optimistic-*` ids until refetch replaces them.
@@ -279,7 +306,7 @@ Errors return JSON `{ code, message }` with appropriate HTTP status.
 
 ---
 
-## 14. Future work
+## 15. Future work
 
 - Idempotency keys on submit/approve
 - Server-sent events or polling for balance changes
@@ -288,7 +315,7 @@ Errors return JSON `{ code, message }` with appropriate HTTP status.
 
 ---
 
-## 15. References
+## 16. References
 
 - [TanStack Query mutations](https://tanstack.com/query/latest/docs/framework/react/guides/mutations)
 - [MSW Node integration](https://mswjs.io/docs/integrations/node)
